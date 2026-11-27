@@ -1,0 +1,8 @@
+{
+  "appId": "com.fosfor.miniwms",
+  "appName": "Мини-WMS ФОСФОР",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
