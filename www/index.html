@@ -352,11 +352,14 @@ class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full b
 Загрузить сборочный лист (.xlsm/.xlsx)
 <input type="file" id="input-ozon-excel" accept=".xlsm,.xlsx,.xls" class="hidden" />
 </label>
-<button type="button" id="btn-export-ozon-xlsx" class="hidden px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition">
-Выгрузить статусы (.xlsx)
+<button type="button" id="btn-export-ozon-xlsx" class="hidden px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold border border-slate-300 transition">
+Статусы (.xlsx)
+</button>
+<button type="button" id="btn-finish-ozon-shipment" class="hidden px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow transition">
+Провести отгрузку и скачать Excel (TDSheet)
 </button>
 <button type="button" id="btn-clear-ozon" class="hidden px-3 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold border border-red-200 transition">
-Закрыть волну
+Отменить волну
 </button>
 </div>
 </div>
@@ -2572,12 +2575,28 @@ packedAvailByItemSize[ke] = (packedAvailByItemSize[ke] || 0) + Number(q || 0);
 });
 });
 state.shipments.forEach((sh) => {
-sh.pallets.forEach((p) => {
-p.boxes.forEach((b) => {
+(sh.pallets || []).forEach((p) => {
+(p.boxes || []).forEach((b) => {
+if (Array.isArray(b.ozonItems) && b.ozonItems.length) {
+b.ozonItems.forEach((it) => {
+const q = Number(it.qty || 0);
+if (q <= 0) return;
+const nm = String(it.name || '').trim();
+const sz = String(it.size || '').trim();
+const ent = it.entity || 'ООО';
+shippedByName[nm] = (shippedByName[nm] || 0) + q;
+shippedByNameEnt[`${nm}||${ent}`] = (shippedByNameEnt[`${nm}||${ent}`] || 0) + q;
+if (sz) {
+shippedByItemSize[`${nm}||${sz}`] = (shippedByItemSize[`${nm}||${sz}`] || 0) + q;
+shippedByItemSize[`${nm}||${ent}||${sz}`] = (shippedByItemSize[`${nm}||${ent}||${sz}`] || 0) + q;
+}
+});
+return;
+}
 const ent = b.entity || p.entity || 'ООО';
 shippedByName[b.name] = (shippedByName[b.name] || 0) + Number(b.totalQty || 0);
 shippedByNameEnt[`${b.name}||${ent}`] = (shippedByNameEnt[`${b.name}||${ent}`] || 0) + Number(b.totalQty || 0);
-Object.entries(b.items).forEach(([sz, q]) => {
+Object.entries(b.items || {}).forEach(([sz, q]) => {
 const k = `${b.name}||${sz}`;
 const ke = `${b.name}||${ent}||${sz}`;
 shippedByItemSize[k] = (shippedByItemSize[k] || 0) + Number(q || 0);
@@ -4559,6 +4578,60 @@ setReportSubTab('shipments');
 window.exportShipmentTDSheetXlsx = function (shipId) {
 const sh = state.shipments.find((s) => s.id === shipId);
 if (!sh) return;
+if (sh.channel === 'Ozon') {
+const agg = {};
+const ozDetailRows = [];
+(sh.pallets || []).forEach((p) => {
+(p.boxes || []).forEach((b) => {
+(b.ozonItems || []).forEach((it) => {
+const ent = it.entity || 'ООО';
+const q = Number(it.qty || 0);
+if (q <= 0) return;
+const k = `${it.name}||${it.size || ''}||${ent}`;
+if (!agg[k]) agg[k] = { name: it.name, size: it.size || '', entity: ent, qty: 0 };
+agg[k].qty += q;
+ozDetailRows.push({
+'Направление': p.cityName || '',
+'№ короба': b.boxNo || b.id,
+'Артикул': it.article || '',
+'Штрихкод': it.barcode || '',
+'Номенклатура': it.name || '',
+'Размер': it.size || '',
+'Юрлицо': ent,
+'Кол-во, шт': q,
+'Упаковщик': b.packerName && b.packerName !== 'Не назначен' ? `${b.packerName} (${b.packerRole || ''})` : (b.packerRole || '—'),
+'Время сборки': b.createdAt || '',
+});
+});
+});
+});
+const rowsArray = Object.values(agg);
+const filename = `Otgruzka_${sh.id}_Ozon_TDSheet.xlsx`;
+if (typeof XLSX !== 'undefined' && XLSX && XLSX.utils) {
+const formatted = rowsArray.map((r) => ({
+'Номенклатура': r.name,
+'Характеристика': r.size,
+'Категория': r.entity === 'ИП' ? 'ИП' : 'ООО',
+'Количество': Number(r.qty || 0),
+'Единица измерения': 'шт',
+'ЭтоУслуга': 'Нет',
+}));
+const ws1 = XLSX.utils.json_to_sheet(formatted, { header: TDSHEET_HEADERS });
+ws1['!cols'] = [{ wch: 36 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 18 }, { wch: 12 }];
+const detHeaders = ['Направление', '№ короба', 'Артикул', 'Штрихкод', 'Номенклатура', 'Размер', 'Юрлицо', 'Кол-во, шт', 'Упаковщик', 'Время сборки'];
+const ws2 = XLSX.utils.json_to_sheet(ozDetailRows, { header: detHeaders });
+ws2['!cols'] = [{ wch: 20 }, { wch: 10 }, { wch: 28 }, { wch: 16 }, { wch: 26 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 26 }, { wch: 16 }];
+const wb = XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb, ws1, 'TDSheet');
+XLSX.utils.book_append_sheet(wb, ws2, 'Ozon_Состав');
+XLSX.writeFile(wb, filename);
+showToast(`Excel Отгрузки #${sh.id} Ozon (TDSheet для 1С) скачан`);
+return;
+}
+downloadTDSheetXlsx(rowsArray, filename);
+showToast(`Excel Отгрузки #${sh.id} Ozon (TDSheet) скачан`);
+return;
+}
 const agg = {};
 const detailRows = [];
 sh.pallets.forEach((p) => {
@@ -4923,16 +4996,22 @@ if (!state.shipments.length) {
 wrap.innerHTML = '<div class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs text-slate-400">Проведённых отгрузок пока нет</div>';
 return;
 }
-wrap.innerHTML = state.shipments.map((sh) => `
-<div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-wrap items-center justify-between gap-3">
+wrap.innerHTML = state.shipments.map((sh) => {
+const isOz = sh.channel === 'Ozon';
+const metaLine = isOz
+? `Волна: <b>${esc(sh.ozonTitle || (sh.cities && sh.cities.c2) || 'Ozon')}</b> • Направлений: <b>${(sh.pallets || []).length}</b> • Коробок: <b>${sh.boxCount}</b> • Изделий: <b>${sh.itemCount.toLocaleString('ru-RU')} шт.</b>`
+: `Направления: <b>${esc(sh.cities.c1)} / ${esc(sh.cities.c2)}</b> • Паллет: <b>${sh.palletCount}</b> • Коробок: <b>${sh.boxCount}</b> • Изделий: <b>${sh.itemCount.toLocaleString('ru-RU')} шт.</b>`;
+return `
+<div class="bg-white rounded-2xl border ${isOz ? 'border-blue-200' : 'border-slate-200'} shadow-sm p-4 flex flex-wrap items-center justify-between gap-3">
 <div>
 <div class="flex flex-wrap items-center gap-2">
+${channelBadge(isOz ? 'Ozon' : 'WB')}
 <span class="text-base font-black text-slate-900">Отгрузка #${sh.id}</span>
 <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-xs font-bold">${esc(sh.date)}</span>
 <span class="px-2 py-0.5 rounded bg-slate-900 text-white text-xs font-bold">${esc(sh.author)}</span>
 </div>
 <div class="text-xs text-slate-500 mt-1">
-Направления: <b>${esc(sh.cities.c1)} / ${esc(sh.cities.c2)}</b> • Паллет: <b>${sh.palletCount}</b> • Коробок: <b>${sh.boxCount}</b> • Изделий: <b>${sh.itemCount.toLocaleString('ru-RU')} шт.</b>
+${metaLine}
 </div>
 </div>
 <div class="flex flex-wrap gap-2">
@@ -4944,12 +5023,70 @@ wrap.innerHTML = state.shipments.map((sh) => `
 </button>
 </div>
 </div>
-`).join('');
+`;
+}).join('');
 }
 window.openShipmentDetailModal = function (shipId) {
 const sh = state.shipments.find((s) => s.id === shipId);
 if (!sh) return;
-document.getElementById('ship-detail-title').textContent = `Отгрузка #${sh.id} от ${sh.date}`;
+document.getElementById('ship-detail-title').textContent = `Отгрузка #${sh.id} (${sh.channel === 'Ozon' ? 'Ozon' : 'WB'}) от ${sh.date}`;
+if (sh.channel === 'Ozon') {
+const dirRows = (sh.pallets || []).map((p) => `
+<tr class="hover:bg-slate-50">
+<td class="px-3 py-2 font-bold text-slate-900">${esc(p.cityName || '—')}</td>
+<td class="px-3 py-2 text-right font-bold">${p.boxCount} кор.</td>
+<td class="px-3 py-2 text-right font-bold">${p.totalQty.toLocaleString('ru-RU')} шт.</td>
+</tr>
+`).join('');
+const itemRows = [];
+(sh.pallets || []).forEach((p) => {
+(p.boxes || []).forEach((b) => {
+(b.ozonItems || []).forEach((it) => {
+itemRows.push(`
+<tr class="hover:bg-slate-50">
+<td class="px-3 py-2 font-mono font-bold">№ ${esc(b.boxNo || b.id)}</td>
+<td class="px-3 py-2 font-bold">${esc(p.cityName || '')}</td>
+<td class="px-3 py-2 font-bold text-slate-900">${esc(it.name)}</td>
+<td class="px-3 py-2 font-bold">${esc(it.size || '—')}</td>
+<td class="px-3 py-2">${entityBadge(it.entity || 'ООО')}</td>
+<td class="px-3 py-2 text-right font-bold">${it.qty}</td>
+<td class="px-3 py-2 font-semibold text-blue-700">${esc(b.packerRole || '—')} • ${esc(b.packerName || '—')}</td>
+</tr>
+`);
+});
+});
+});
+document.getElementById('ship-detail-body').innerHTML = `
+<div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 text-xs font-semibold flex flex-wrap justify-between gap-2">
+<span>Канал: <b>Ozon</b> • Волна: <b>${esc(sh.ozonTitle || '—')}</b> • Провёл: <b>${esc(sh.author)}</b></span>
+<span>Итого: <b>${(sh.pallets || []).length} направл. / ${sh.boxCount} кор. / ${sh.itemCount.toLocaleString('ru-RU')} шт.</b></span>
+</div>
+<div class="border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
+<div class="px-3 py-2 bg-slate-100 text-xs font-extrabold text-slate-700 border-b border-slate-200">1. Направления Ozon</div>
+<table class="w-full text-left text-xs border-collapse min-w-[360px]">
+<thead class="bg-slate-50 text-slate-500 text-[10px] uppercase font-extrabold border-b border-slate-200">
+<tr><th class="px-3 py-2">Направление</th><th class="px-3 py-2 text-right">Коробов</th><th class="px-3 py-2 text-right">Шт.</th></tr>
+</thead>
+<tbody class="divide-y divide-slate-100">${dirRows}</tbody>
+</table>
+</div>
+<div class="border border-slate-200 rounded-xl overflow-hidden overflow-x-auto">
+<div class="px-3 py-2 bg-slate-100 text-xs font-extrabold text-slate-700 border-b border-slate-200">2. Короба, состав и упаковщики</div>
+<table class="w-full text-left text-xs border-collapse min-w-[640px]">
+<thead class="bg-slate-50 text-slate-500 text-[10px] uppercase font-extrabold border-b border-slate-200">
+<tr>
+<th class="px-3 py-2">Короб</th><th class="px-3 py-2">Направление</th><th class="px-3 py-2">Номенклатура</th>
+<th class="px-3 py-2">Размер</th><th class="px-3 py-2">Юрлицо</th><th class="px-3 py-2 text-right">Шт.</th><th class="px-3 py-2">Упаковщик</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-slate-100">${itemRows.join('')}</tbody>
+</table>
+</div>
+`;
+document.getElementById('btn-ship-detail-xlsx').onclick = () => exportShipmentTDSheetXlsx(sh.id);
+document.getElementById('modal-shipment-detail').classList.remove('hidden');
+return;
+}
 const palletRows = sh.pallets.map((p) => `
 <tr class="hover:bg-slate-50">
 <td class="px-3 py-2 font-mono font-bold">${esc(p.code)}</td>
@@ -5127,12 +5264,13 @@ addPacker(ob.packedRole || 'Ozon', ob.packedName || ob.packedBy || 'Упаков
 }
 state.shipments.forEach((sh) => {
 const shInPeriod = isDateInKpiPeriod(sh.date);
-sh.pallets.forEach((p) => {
-if (shInPeriod) addLoaderPallet(p.loaderRole, p.loaderName);
-p.boxes.forEach((b) => {
+const isOz = sh.channel === 'Ozon';
+(sh.pallets || []).forEach((p) => {
+if (shInPeriod && !isOz) addLoaderPallet(p.loaderRole, p.loaderName);
+(p.boxes || []).forEach((b) => {
 const boxDate = b.createdAt || sh.date;
 if (isDateInKpiPeriod(boxDate)) addPacker(b.packerRole, b.packerName, b.totalQty, true);
-if (shInPeriod) addLoaderBox(b.loaderRole || p.loaderRole, b.loaderName || p.loaderName, b.totalQty);
+if (shInPeriod && !isOz) addLoaderBox(b.loaderRole || p.loaderRole, b.loaderName || p.loaderName, b.totalQty);
 });
 });
 });
@@ -5572,9 +5710,11 @@ const wave = state.ozonWave;
 const canManage = can('manageOzon');
 const upWrap = document.getElementById('ozon-upload-wrap');
 const expBtn = document.getElementById('btn-export-ozon-xlsx');
+const finBtn = document.getElementById('btn-finish-ozon-shipment');
 const clrBtn = document.getElementById('btn-clear-ozon');
 if (upWrap) upWrap.classList.toggle('hidden', !canManage);
 if (expBtn) expBtn.classList.toggle('hidden', !wave);
+if (finBtn) finBtn.classList.toggle('hidden', !(wave && canManage));
 if (clrBtn) clrBtn.classList.toggle('hidden', !(wave && canManage));
 document.getElementById('ozon-empty-state').classList.toggle('hidden', !!wave);
 document.getElementById('ozon-workspace').classList.toggle('hidden', !wave);
@@ -5822,6 +5962,116 @@ XLSX.writeFile(wb, fname);
 showToast('Статусы Ozon выгружены в Excel');
 }
 }
+
+function resolveOzonItemEntity(itemName) {
+const low = String(itemName || '').trim().toLowerCase();
+const exactOzon = state.plan.find((p) => (p.channel || 'WB') === 'Ozon' && p.name.toLowerCase() === low);
+if (exactOzon) return exactOzon.entity === 'ИП' ? 'ИП' : 'ООО';
+const anyMatch = state.plan.find((p) => p.name.toLowerCase() === low);
+if (anyMatch) return anyMatch.entity === 'ИП' ? 'ИП' : 'ООО';
+return 'ООО';
+}
+function handleFinishOzonShipment() {
+if (!can('manageOzon') || !state.ozonWave) return;
+const wave = state.ozonWave;
+const assembled = (wave.boxes || []).filter((b) => b.status === 'Собран');
+if (!assembled.length) {
+showToast('Нет ни одного собранного короба! Сначала отметьте короба как «Собран».', 'err');
+return;
+}
+const totalBoxes = wave.boxes.length;
+const totalPcs = assembled.reduce((s, b) => s + Number(b.totalQty || 0), 0);
+const nextId = state.shipmentCounter + 1;
+const warnUnfinished = assembled.length < totalBoxes
+? `<br><span class="text-amber-700 font-bold">Внимание: собрано ${assembled.length} из ${totalBoxes} коробов. В отгрузку и файл для 1С попадут только собранные короба.</span>`
+: '';
+showConfirm(
+`Провести отгрузку Ozon #${nextId} и скачать Excel (TDSheet)?`,
+`Волна <b>${esc(wave.title)}</b>: будет проведено <b>${assembled.length} кор.</b> (${totalPcs.toLocaleString('ru-RU')} шт.). Отгрузка появится в «7. Отчётность → Отгрузки» и сразу скачается Excel (TDSheet) для 1С.${warnUnfinished}`,
+() => {
+const byDir = new Map();
+assembled.forEach((b) => {
+const dir = b.direction || 'Без направления';
+if (!byDir.has(dir)) byDir.set(dir, []);
+byDir.get(dir).push(b);
+});
+const dirGroups = [];
+let dirIdx = 1;
+byDir.forEach((boxes, dirName) => {
+const boxSnaps = boxes.map((b) => {
+const ozItems = (b.items || []).map((it) => ({
+name: it.name || it.article || '',
+size: it.size || '',
+article: it.article || '',
+barcode: it.barcode || '',
+entity: resolveOzonItemEntity(it.name || it.article),
+qty: Number(it.qty || 0),
+}));
+return {
+id: `OZ-${nextId}-K${b.boxNo}`,
+boxNo: b.boxNo,
+entity: ozItems[0] ? ozItems[0].entity : 'ООО',
+name: `КОРОБ № ${b.boxNo} (${dirName})`,
+items: {},
+ozonItems: ozItems,
+totalQty: Number(b.totalQty || 0),
+packerRole: b.packedRole || 'Ozon',
+packerName: b.packedName || b.packedBy || 'Не назначен',
+createdAt: b.packedAt || nowDateTime(),
+};
+});
+dirGroups.push({
+code: `OZ-${String(dirIdx++).padStart(2, '0')}`,
+entity: 'Ozon',
+cityName: dirName,
+share: 'Ozon',
+loaderRole: '—',
+loaderName: 'Россыпь (Ozon)',
+boxCount: boxSnaps.length,
+totalQty: boxSnaps.reduce((s, x) => s + x.totalQty, 0),
+boxes: boxSnaps,
+});
+});
+const newSh = {
+id: nextId,
+channel: 'Ozon',
+ozonTitle: wave.title,
+date: nowDateTime(),
+author: getCurrentUser().fullLabel,
+cities: { c1: 'Ozon', c2: `${dirGroups.length} направл.` },
+palletCount: 0,
+boxCount: assembled.length,
+itemCount: totalPcs,
+pallets: dirGroups,
+};
+state.shipmentCounter = nextId;
+state.shipments.unshift(newSh);
+state.ozonArchive.unshift({
+id: wave.id,
+shipmentId: nextId,
+title: wave.title,
+uploadedAt: wave.uploadedAt,
+closedAt: nowDateTime(),
+totalBoxes: wave.boxes.length,
+doneBoxes: assembled.length,
+});
+state.ozonArchive = state.ozonArchive.slice(0, 50);
+state.ozonWave = null;
+selectedOzonBoxNo = null;
+addAuditLog('Отгрузка Ozon', `Отгрузка #${nextId} • ${wave.title} (${assembled.length} кор., ${totalPcs} шт.)`);
+saveState();
+exportShipmentTDSheetXlsx(nextId);
+showToast(`Отгрузка Ozon #${nextId} проведена и выгружена в TDSheet для 1С!`);
+if (getCurrentUser().tabs.includes('reports')) {
+switchTab('reports');
+setReportSubTab('shipments');
+} else {
+renderOzonScreen();
+}
+},
+'Провести и скачать Excel'
+);
+}
 function bindEvents() {
 const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
 if (IS_CAPACITOR_NATIVE && capApp) {
@@ -5871,9 +6121,10 @@ document.getElementById('flt-plan-hide-closed').addEventListener('change', rende
 document.getElementById('flt-plan-channel').addEventListener('change', renderPlanScreen);
 document.getElementById('input-ozon-excel').addEventListener('change', (e) => { handleOzonExcelUpload(e.target.files[0]); e.target.value = ''; });
 document.getElementById('btn-export-ozon-xlsx').addEventListener('click', exportOzonStatusXlsx);
+document.getElementById('btn-finish-ozon-shipment').addEventListener('click', handleFinishOzonShipment);
 document.getElementById('btn-clear-ozon').addEventListener('click', () => {
 if (!state.ozonWave) return;
-showConfirm('Закрыть текущую волну Ozon?', `Волна <b>${esc(state.ozonWave.title)}</b> будет перемещена в архив.`, () => {
+showConfirm('Отменить волну Ozon без отгрузки?', `Волна <b>${esc(state.ozonWave.title)}</b> будет удалена из активной сборки (без создания отгрузки в «7. Отчётность»).`, () => {
 const doneCnt = state.ozonWave.boxes.filter((b) => b.status === 'Собран').length;
 state.ozonArchive.unshift({ id: state.ozonWave.id, title: state.ozonWave.title, uploadedAt: state.ozonWave.uploadedAt, closedAt: nowDateTime(), totalBoxes: state.ozonWave.boxes.length, doneBoxes: doneCnt });
 state.ozonWave = null;
