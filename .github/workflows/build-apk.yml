@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android Release APK
 
 on:
   push:
@@ -26,6 +26,14 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Build static Tailwind CSS (offline)
+        run: |
+          mkdir -p src
+          printf "@tailwind base;\n@tailwind components;\n@tailwind utilities;\n" > src/input.css
+          npx tailwindcss -i ./src/input.css -o ./www/styles.css --content "./www/index.html" --minify
+          ls -lh ./www/styles.css
+          test -s ./www/styles.css
+
       - name: Generate Android project & sync Capacitor
         run: |
           if [ ! -d "android" ]; then
@@ -34,14 +42,27 @@ jobs:
           node scripts/patch-android.js
           npx cap sync android
 
-      - name: Build Debug APK
+      - name: Decode Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 -d > android/app/fosfor-release.jks
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file=$PWD/app/fosfor-release.jks \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mini-wms-fosfor-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: mini-wms-fosfor-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
